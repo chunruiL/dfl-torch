@@ -1,4 +1,6 @@
 __pycache__/
 *.pyc
 .venv/
-results/results.json
+results/**/results.json
+results/**/models/
+.DS_Store

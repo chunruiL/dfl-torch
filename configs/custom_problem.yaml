@@ -1,0 +1,24 @@
+# A user-defined problem (examples/fair_allocation.py), referenced by import path.
+# Run from the repository root.
+name: fair_allocation
+seeds: [0, 1, 2]
+output: results/fair_allocation
+
+data:
+  source: simulator
+  simulator: heteroskedastic_demand
+  params: {n_instances: 600, n_entities: 10}
+
+problem:
+  name: examples.fair_allocation:FairAllocation
+  params: {}
+
+model:
+  name: mlp
+  params: {hidden: [4, 3], activation: tanh, nonneg_output: true}
+
+training:
+  mode: offline
+  methods: [mse, dfl]
+  warm_start_epochs: 50
+  epochs: 15

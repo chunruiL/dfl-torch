@@ -1,0 +1,30 @@
+# Your own data: a CSV in the long layout (one row per instance and entity).
+# Regenerate the example file with: python examples/make_example_csv.py
+name: csv_example
+seeds: [0, 1, 2]
+output: results/csv_example
+
+data:
+  source: csv
+  path: examples/data/demand.csv
+  layout: long
+  instance_col: instance
+  entity_col: entity
+  feature_cols: [x1, x2]
+  target_col: demand
+  context_cols: {budget: budget}     # problem context name: CSV column
+  split: {train: 0.6, val: 0.2, test: 0.2}
+
+problem:
+  name: resource_allocation
+  params: {shortage_cost: 4.0, overage_cost: 1.0}
+
+model:
+  name: mlp
+  params: {hidden: [4, 3], activation: tanh, nonneg_output: true}
+
+training:
+  mode: offline
+  methods: [mse, dfl]
+  warm_start_epochs: 50
+  epochs: 20

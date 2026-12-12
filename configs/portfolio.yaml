@@ -1,0 +1,26 @@
+# Uncertain returns in the objective of a quadratic program; a linear model (misspecified,
+# since returns depend nonlinearly on the features).
+name: portfolio
+seeds: [0, 1, 2]
+output: results/portfolio
+
+data:
+  source: simulator
+  simulator: portfolio_returns
+  params: {n_instances: 1000, n_assets: 8, n_features: 5}
+
+problem:
+  name: portfolio
+  params: {covariance: "data:covariance", risk_aversion: 20.0, long_only: true}
+
+model:
+  name: linear
+
+training:
+  mode: offline
+  methods: [mse, dfl, hybrid]
+  warm_start_epochs: 50
+  epochs: 30
+  batch_size: 32
+  lr: 0.002
+  mse_weight: 1.0

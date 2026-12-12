@@ -1,0 +1,28 @@
+# Offline comparison on simulated demand: one shared resource, n entities, budget per instance.
+name: resource_allocation
+seeds: [0, 1, 2]
+output: results/resource_allocation
+
+data:
+  source: simulator
+  simulator: heteroskedastic_demand
+  params: {n_instances: 1000, n_entities: 10, budget_ratio: [0.9, 1.3], quantile_level: 0.8}
+  split: {train: 0.6, val: 0.2, test: 0.2}
+
+problem:
+  name: resource_allocation
+  params: {shortage_cost: 4.0, overage_cost: 1.0, smoothing: 0.05}   # n inferred from the data
+
+model:
+  name: mlp
+  params: {hidden: [4, 3], activation: tanh, nonneg_output: true}   # the 2-4-3-1 network
+
+training:
+  mode: offline
+  methods: [mse, dfl, hybrid]
+  warm_start_epochs: 50     # shared MSE warm start before the methods diverge
+  epochs: 30
+  batch_size: 32
+  lr: 0.005
+  mse_weight: 0.1           # hybrid only
+  select_by: val_regret     # val_regret | val_loss | last

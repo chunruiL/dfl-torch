@@ -1,0 +1,28 @@
+# Online version: predict, allocate, observe demand, update; instance after instance.
+name: resource_allocation_online
+seeds: [0, 1, 2]
+output: results/resource_allocation_online
+
+data:
+  source: simulator
+  simulator: heteroskedastic_demand
+  params: {n_instances: 900, n_entities: 10, budget_ratio: [0.9, 1.3], quantile_level: 0.8, drift: 0.0}
+
+problem:
+  name: resource_allocation
+  params: {shortage_cost: 4.0, overage_cost: 1.0, smoothing: 0.05}
+
+model:
+  name: mlp
+  params: {hidden: [4, 3], activation: tanh, nonneg_output: true}
+
+training:
+  mode: online
+  history: 0.035            # first 3.5% of instances: MSE warm start
+  test: 0.4                 # last 40%: held-out evaluation of the final model
+  warm_start_epochs: 500
+  methods: [mse, dfl, hybrid]
+  window: 200               # sliding window of past instances
+  batch_size: 32
+  steps_per_round: 1
+  lr: 0.005

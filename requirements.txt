@@ -2,5 +2,7 @@ torch>=2.2
 cvxpy>=1.5
 cvxpylayers>=1.0
 numpy
+pandas
+pyyaml
 matplotlib
 pytest
