@@ -2,7 +2,7 @@
 """Generate the README figures: animated SVGs (light and dark themes) and optionally a GIF.
 
     python docs/make_figures.py          # docs/*.svg
-    python docs/make_figures.py --gif    # also docs/pipeline.gif
+    python docs/make_figures.py --gif    # also docs/pipeline-cost.gif, docs/pipeline-rhs.gif
                                          # (pip install playwright pillow && playwright install chromium)
 
 The animations use SMIL, which GitHub plays in README images (no scripts involved).
@@ -92,7 +92,10 @@ def _markers(p):
             f'<marker id="arr-grad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
             f'<path d="M0,0 L10,5 L0,10 z" fill="{p["grad"]}"/></marker>'
             f'<marker id="arr-small" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">'
-            f'<path d="M0,0 L10,5 L0,10 z" fill="{p["muted"]}"/></marker>')
+            f'<path d="M0,0 L10,5 L0,10 z" fill="{p["muted"]}"/></marker>'
+            + "".join(f'<marker id="arr-{name}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" '
+                      f'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{p[key]}"/></marker>'
+                      for name, key in (("dec", "region_stroke"), ("eval", "region2_stroke"))))
 
 
 def _math(x, y, text, size, fill, anchor="middle", extra=""):
@@ -105,18 +108,31 @@ def _pts(points):
 
 
 # ----------------------------------------------------------------------------- figure 1
-def pipeline_svg(p: dict) -> str:
+# One training step, in two versions that differ in where the prediction enters the problem:
+#   kind="cost": the prediction is the cost vector of the objective. The feasible region is
+#                fixed; the predicted direction turns and the optimum moves to another corner.
+#                Once the true cost c is known the decision is still feasible, and the loss is
+#                its gap to the best corner under c.
+#   kind="rhs":  the prediction is a constraint right-hand side. It moves a constraint, so the
+#                region and the optimum move. Once the true b is known the decision may be
+#                infeasible; it is corrected (recourse) before the loss is computed.
+HAT = {"cost": "ĉ", "rhs": "b̂"}
+TRUE = {"cost": "c", "rhs": "b"}
+
+
+def pipeline_svg(p: dict, kind: str = "rhs") -> str:
     tl = Timeline(10.0)
     W, H, out = 1180, 490, []
     add = out.append
+    hat, true = HAT[kind], TRUE[kind]
     add(f"<defs>{_markers(p)}</defs>")
 
     # Titles and the one formula per block.
     for x, title in ((255, "Prediction layer"), (672, "Decision layer"), (1010, "Evaluation layer")):
         add(f'<text x="{x}" y="40" font-size="19" font-weight="600" fill="{p["text"]}" text-anchor="middle">{title}</text>')
-    add(_math(255, 66, f'ŷ = f<tspan dy="5" font-size="13">θ</tspan><tspan dy="-5">(x)</tspan>', 18, p["text"]))
-    add(_math(672, 66, "z*(ŷ)", 18, p["text"]))
-    add(_math(1010, 66, "ℒ = cost(z*, y)", 18, p["text"]))
+    add(_math(255, 66, f'{hat} = f<tspan dy="5" font-size="13">θ</tspan><tspan dy="-5">(x)</tspan>', 18, p["text"]))
+    add(_math(672, 66, f"z*({hat})", 18, p["text"]))
+    add(_math(1010, 66, f"ℒ = cost(z*, {true})", 18, p["text"]))
 
     # Boxes: forward highlight (thicker border), backward highlight (red border).
     def box(x, w, fill, stroke, fwd, back):
@@ -129,28 +145,67 @@ def pipeline_svg(p: dict) -> str:
     add(box(545, 255, p["dec_fill"], p["dec_stroke"], (3.8, 4.8), (7.2, 7.7)))
     add(box(870, 280, p["eval_fill"], p["eval_stroke"], (5.3, 6.6), (6.6, 7.1)))
 
-    # ---- prediction network
+    _network(add, tl, p, hat)
+
+    # Arrows between blocks, with a travelling data packet.
+    add(f'<path id="a1" d="M482,225 L541,225" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/>')
+    add(f'<path id="a2" d="M802,225 L866,225" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/>')
+    add(tl.dot("a1", 3.2, 3.8, 6, p["out"]))
+    add(tl.dot("a2", 4.8, 5.3, 6, p["dec_stroke"]))
+
+    if kind == "cost":
+        _decision_cost(add, tl, p)
+        _evaluation_cost(add, tl, p)
+    else:
+        _decision_rhs(add, tl, p)
+        _evaluation_rhs(add, tl, p)
+
+    # Loss, the revealed true value, and the backward pass.
+    show = [(5.1, 0), (5.5, 1), (9.4, 1), (9.8, 0)]
+    add(f'<path id="a3" d="M1006,230 L1041,230" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/>')
+    add(tl.dot("a3", 6.15, 6.35, 5, p["region2_stroke"]))
+    add(f'<rect x="1045" y="205" width="70" height="50" rx="10" fill="{p["loss"]}">'
+        + tl.pulses("fill", p["loss"], [(6.35, 6.9, p["loss_hi"])]) + "</rect>")
+    add(_math(1080, 239, "ℒ", 26, "#ffffff"))
+    add('<g opacity="0">' + tl.anim("opacity", show)
+        + f'<rect x="922" y="392" width="56" height="30" rx="7" fill="{p["chip"]}" stroke="{p["chip_stroke"]}" stroke-width="1.5"/>'
+        + _math(950, 413, true, 19, p["text"])
+        + f'<line x1="950" y1="390" x2="950" y2="374" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/></g>')
+    add(f'<path id="grad" d="M1080,257 L1080,448 L15,448 L15,225 L27,225" fill="none" stroke="{p["grad"]}" '
+        f'stroke-width="2.2" stroke-dasharray="7 6" marker-end="url(#arr-grad)" opacity="0.4">'
+        f'<animate attributeName="stroke-dashoffset" from="0" to="-26" dur="1s" repeatCount="indefinite"/>'
+        + tl.pulses("opacity", 0.4, [(6.6, 9.0, 1)]) + "</path>")
+    add(tl.dot("grad", 6.6, 8.6, 7, p["grad"]))
+    add(f'<text x="590" y="476" font-family="{MATH}" font-style="italic" font-size="20" fill="{p["grad"]}" '
+        f'text-anchor="middle" opacity="0.55">∇<tspan dy="5" font-size="13">θ</tspan><tspan dy="-5">ℒ</tspan>'
+        + tl.pulses("opacity", 0.55, [(6.6, 9.0, 1)]) + "</text>")
+
+    what = "the cost vector of the objective" if kind == "cost" else "the right-hand side of a constraint"
+    return _svg(W, H, p, f"Decision-focused learning, predicting {what}: one training step",
+                f"Features pass through the prediction network to a prediction of {what}; the decision layer "
+                "solves a convex problem with it as a parameter; once the true value is revealed the evaluation "
+                "layer scores the decision and computes the loss, whose gradient flows back through both layers "
+                "to the network weights.", "".join(out))
+
+
+def _network(add, tl, p, hat):
     inputs = [(85, y) for y in (145, 225, 305)]
     h1 = [(190, y) for y in (115, 185, 255, 325)]
     h2 = [(295, y) for y in (115, 185, 255, 325)]
     outs = [(400, y) for y in (145, 225, 305)]
     pairs = [(inputs, h1, (0.6, 1.1)), (h1, h2, (1.4, 1.9)), (h2, outs, (2.2, 2.7))]
-    for a_layer, b_layer, _ in pairs:
-        for ax, ay in a_layer:
-            for bx, by in b_layer:
-                add(f'<line x1="{ax}" y1="{ay}" x2="{bx}" y2="{by}" stroke="{p["edge"]}" stroke-width="1.2"/>')
+
+    def edges():
+        return "".join(f'<line x1="{ax}" y1="{ay}" x2="{bx}" y2="{by}"/>'
+                       for a, b, _ in pairs for ax, ay in a for bx, by in b)
+
+    add(f'<g stroke="{p["edge"]}" stroke-width="1.2">{edges()}</g>')
     for a_layer, b_layer, (s, e) in pairs:  # forward flash, layer by layer
-        add(f'<g stroke="{p["edge_hi"]}" stroke-width="1.8" opacity="0">' + tl.pulses("opacity", 0, [(s, e, 0.9)]))
-        for ax, ay in a_layer:
-            for bx, by in b_layer:
-                add(f'<line x1="{ax}" y1="{ay}" x2="{bx}" y2="{by}"/>')
-        add("</g>")
-    add(f'<g stroke="{p["grad"]}" stroke-width="1.8" opacity="0">' + tl.pulses("opacity", 0, [(8.5, 9.2, 0.85)]))
-    for a_layer, b_layer, _ in pairs:  # backward: every weight is updated
-        for ax, ay in a_layer:
-            for bx, by in b_layer:
-                add(f'<line x1="{ax}" y1="{ay}" x2="{bx}" y2="{by}"/>')
-    add("</g>")
+        add(f'<g stroke="{p["edge_hi"]}" stroke-width="1.8" opacity="0">' + tl.pulses("opacity", 0, [(s, e, 0.9)])
+            + "".join(f'<line x1="{ax}" y1="{ay}" x2="{bx}" y2="{by}"/>' for ax, ay in a_layer for bx, by in b_layer)
+            + "</g>")
+    add(f'<g stroke="{p["grad"]}" stroke-width="1.8" opacity="0">'  # backward: every weight is updated
+        + tl.pulses("opacity", 0, [(8.5, 9.2, 0.85)]) + edges() + "</g>")
     for i, (x, y) in enumerate(inputs):
         add(f'<rect x="{x - 19}" y="{y - 19}" width="38" height="38" rx="7" fill="{p["inp"]}" stroke="{p["inp_stroke"]}" stroke-width="1.5">'
             + tl.pulses("fill", p["inp"], [(0.2, 0.7, p["inp_hi"])]) + "</rect>")
@@ -163,44 +218,71 @@ def pipeline_svg(p: dict) -> str:
         add(f'<circle cx="{x}" cy="{y}" r="19" fill="{p["out"]}" stroke="{p["out"]}" stroke-width="1.5">'
             + tl.pulses("fill", p["out"], [(2.6, 3.3, p["out_hi"])]) + "</circle>")
     add(f'<path d="M428,126 q8,0 8,8 L436,217 q0,8 8,8 q-8,0 -8,8 L436,316 q0,8 -8,8" fill="none" stroke="{p["muted"]}" stroke-width="1.5"/>')
-    add(f'<text x="462" y="233" font-family="{MATH}" font-style="italic" font-size="24" fill="{p["text"]}" text-anchor="middle">ŷ'
+    add(f'<text x="462" y="233" font-family="{MATH}" font-style="italic" font-size="24" fill="{p["text"]}" text-anchor="middle">{hat}'
         + tl.pulses("fill", p["text"], [(2.6, 3.4, p["edge_hi"])]) + "</text>")
 
-    # ---- arrows between blocks, with a travelling data packet
-    add(f'<path id="a1" d="M482,225 L541,225" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/>')
-    add(f'<path id="a2" d="M802,225 L866,225" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/>')
-    add(tl.dot("a1", 3.2, 3.8, 6, p["out"]))
-    add(tl.dot("a2", 4.8, 5.3, 6, p["dec_stroke"]))
 
-    # ---- decision layer: the predicted RHS moves a constraint, so the optimum moves
-    add(f'<line x1="590" y1="335" x2="775" y2="335" stroke="{p["muted"]}" stroke-width="1.2" marker-end="url(#arr-small)"/>')
-    add(f'<line x1="590" y1="335" x2="590" y2="135" stroke="{p["muted"]}" stroke-width="1.2" marker-end="url(#arr-small)"/>')
-    p0 = [(590, 330), (590, 175), (650, 160), (745, 215), (745, 330)]
+def _axes(add, p, x0, y0, x1, y1):
+    add(f'<line x1="{x0}" y1="{y0}" x2="{x1}" y2="{y0}" stroke="{p["muted"]}" stroke-width="1.2" marker-end="url(#arr-small)"/>')
+    add(f'<line x1="{x0}" y1="{y0}" x2="{x0}" y2="{y1}" stroke="{p["muted"]}" stroke-width="1.2" marker-end="url(#arr-small)"/>')
+
+
+REGION = [(590, 330), (590, 175), (650, 160), (745, 215), (745, 330)]  # decision-plot feasible region
+
+
+def _level_lines(add, tl, p, track, angles, color, offsets=((0, 0.9), (-38, 0.55), (-76, 0.35)), half=75):
+    """Dashed level lines of a linear objective: the first touches the optimum. The group follows
+    the optimum (`track`: [(t, (x, y))]) and turns with the objective direction (`angles`: [(t, deg)])."""
+    x0, y0 = track[0][1]
+    inner = "".join(f'<line x1="{o}" y1="{-half}" x2="{o}" y2="{half}" stroke="{color}" stroke-width="1.2" '
+                    f'stroke-dasharray="4 4" opacity="{op}"/>' for o, op in offsets)
+    add(f'<g transform="translate({x0} {y0})">'
+        + tl.anim_transform("translate", [(t, f"{x} {y}") for t, (x, y) in track])
+        + f'<g transform="rotate({angles[0][1]})">' + tl.anim_transform("rotate", angles) + inner + "</g></g>")
+
+
+def _decision_rhs(add, tl, p):
+    """The predicted right-hand side moves the right-hand constraint; the optimum moves with it."""
+    _axes(add, p, 590, 335, 775, 135)
+    p0 = REGION
     p1 = [(590, 330), (590, 175), (650, 160), (705, 192), (705, 330)]
     add(f'<polygon points="{_pts(p0)}" fill="{p["region"]}" stroke="{p["region_stroke"]}" stroke-width="2" stroke-linejoin="round">'
         + tl.anim("points", [(3.9, _pts(p0)), (4.6, _pts(p1)), (9.4, _pts(p1)), (9.9, _pts(p0))]) + "</polygon>")
     zt = [(3.9, (745, 215)), (4.6, (705, 192)), (9.4, (705, 192)), (9.9, (745, 215))]
-    # Objective level lines: the first one always touches the optimum z*, so they move with it.
-    cx, cy = 705, 192
-    ux, uy = 0.94, -0.33  # objective direction
-    dx, dy = 0.33, 0.94  # along a level line
-    add('<g>' + tl.anim_transform("translate", [(t, f"{x - cx} {y - cy}") for t, (x, y) in zt]))
-    for k, op in ((0, 0.9), (1, 0.55), (2, 0.35)):
-        px, py = cx - 38 * k * ux, cy - 38 * k * uy
-        add(f'<line x1="{px - 75 * dx:.1f}" y1="{py - 75 * dy:.1f}" x2="{px + 75 * dx:.1f}" y2="{py + 75 * dy:.1f}" '
-            f'stroke="{p["muted"]}" stroke-width="1.2" stroke-dasharray="4 4" opacity="{op}"/>')
-    add("</g>")
-    add(f'<circle cx="745" cy="215" r="7" fill="{p["dec_stroke"]}" stroke="{p["bg"]}" stroke-width="2">'
+    angle = -19.3  # objective direction (0.94, -0.33); fixed here, only the constraint moves
+    _level_lines(add, tl, p, zt, [(0, angle)], p["muted"])
+    add(f'<text x="751" y="318" font-family="{MATH}" font-style="italic" font-size="16" fill="{p["region_stroke"]}">b̂'
+        + tl.anim("x", [(3.9, 751), (4.6, 711), (9.4, 711), (9.9, 751)]) + "</text>")
+    _optimum(add, tl, p, zt)
+
+
+def _decision_cost(add, tl, p):
+    """The region is fixed; the predicted cost direction turns and the optimum moves to another corner."""
+    _axes(add, p, 590, 335, 775, 135)
+    add(f'<polygon points="{_pts(REGION)}" fill="{p["region"]}" stroke="{p["region_stroke"]}" stroke-width="2" stroke-linejoin="round"/>')
+    zt = [(3.9, (650, 160)), (4.6, (745, 215)), (9.4, (745, 215)), (9.9, (650, 160))]
+    angles = [(3.9, -101.5), (4.6, -19.3), (9.4, -19.3), (9.9, -101.5)]  # improving direction -c_hat
+    _level_lines(add, tl, p, zt, angles, p["muted"])
+    add(f'<g transform="translate(660 262)"><g transform="rotate({angles[0][1]})">' + tl.anim_transform("rotate", angles)
+        + f'<line x1="0" y1="0" x2="48" y2="0" stroke="{p["region_stroke"]}" stroke-width="2.5" marker-end="url(#arr-dec)"/></g></g>')
+    add(_math(652, 290, "−ĉ", 16, p["region_stroke"], anchor="end"))
+    _optimum(add, tl, p, zt)
+
+
+def _optimum(add, tl, p, zt):
+    x0, y0 = zt[0][1]
+    add(f'<circle cx="{x0}" cy="{y0}" r="7" fill="{p["dec_stroke"]}" stroke="{p["bg"]}" stroke-width="2">'
         + tl.anim("cx", [(t, x) for t, (x, _) in zt]) + tl.anim("cy", [(t, y) for t, (_, y) in zt]) + "</circle>")
-    add(f'<text x="757" y="205" font-family="{MATH}" font-style="italic" font-size="17" fill="{p["text"]}">z*'
+    add(f'<text x="{x0 + 12}" y="{y0 - 10}" font-family="{MATH}" font-style="italic" font-size="17" fill="{p["text"]}">z*'
         + tl.anim("x", [(t, x + 12) for t, (x, _) in zt]) + tl.anim("y", [(t, y - 10) for t, (_, y) in zt]) + "</text>")
 
-    # ---- evaluation layer: true y revealed, the decision is corrected (recourse), loss computed
-    def m(x, y):  # map decision-plot coordinates into the smaller evaluation plot
+
+def _evaluation_rhs(add, tl, p):
+    """With the true b the decision z* can be infeasible: the recourse moves it into the true region."""
+    def m(x, y):
         return 900 + 0.75 * (x - 590), 320 + 0.75 * (y - 330)
 
-    add(f'<line x1="900" y1="324" x2="1005" y2="324" stroke="{p["muted"]}" stroke-width="1.2" marker-end="url(#arr-small)"/>')
-    add(f'<line x1="900" y1="324" x2="900" y2="170" stroke="{p["muted"]}" stroke-width="1.2" marker-end="url(#arr-small)"/>')
+    _axes(add, p, 900, 324, 1005, 170)
     true_region = [m(*q) for q in [(590, 330), (590, 175), (650, 160), (680, 177.4), (680, 330)]]
     show = [(5.1, 0), (5.5, 1), (9.4, 1), (9.8, 0)]
     add(f'<polygon points="{_pts(true_region)}" fill="{p["region2"]}" stroke="{p["region2_stroke"]}" stroke-width="2" '
@@ -212,31 +294,41 @@ def pipeline_svg(p: dict) -> str:
     add(f'<circle cx="{zx}" cy="{zy}" r="6" fill="{p["region2_stroke"]}" opacity="0">'
         + tl.anim("cx", [(5.6, zx), (6.2, fx)]) + tl.anim("cy", [(5.6, zy), (6.2, fy)])
         + tl.anim("opacity", [(5.5, 0), (5.6, 1), (9.4, 1), (9.8, 0)]) + "</circle>")
-    add(f'<path id="a3" d="M1006,230 L1041,230" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/>')
-    add(tl.dot("a3", 6.15, 6.35, 5, p["region2_stroke"]))
-    add(f'<rect x="1045" y="205" width="70" height="50" rx="10" fill="{p["loss"]}">'
-        + tl.pulses("fill", p["loss"], [(6.35, 6.9, p["loss_hi"])]) + "</rect>")
-    add(_math(1080, 239, "ℒ", 26, "#ffffff"))
-    add(f'<g opacity="0">' + tl.anim("opacity", show)
-        + f'<rect x="922" y="392" width="56" height="30" rx="7" fill="{p["chip"]}" stroke="{p["chip_stroke"]}" stroke-width="1.5"/>'
-        + _math(950, 413, "y", 19, p["text"])
-        + f'<line x1="950" y1="390" x2="950" y2="374" stroke="{p["arrow"]}" stroke-width="2" marker-end="url(#arr)"/></g>')
 
-    # ---- backward pass: gradient of the loss flows back end to end
-    add(f'<path id="grad" d="M1080,257 L1080,448 L15,448 L15,225 L27,225" fill="none" stroke="{p["grad"]}" '
-        f'stroke-width="2.2" stroke-dasharray="7 6" marker-end="url(#arr-grad)" opacity="0.4">'
-        f'<animate attributeName="stroke-dashoffset" from="0" to="-26" dur="1s" repeatCount="indefinite"/>'
-        + tl.pulses("opacity", 0.4, [(6.6, 9.0, 1)]) + "</path>")
-    add(tl.dot("grad", 6.6, 8.6, 7, p["grad"]))
-    add(f'<text x="590" y="476" font-family="{MATH}" font-style="italic" font-size="20" fill="{p["grad"]}" '
-        f'text-anchor="middle" opacity="0.55">∇<tspan dy="5" font-size="13">θ</tspan><tspan dy="-5">ℒ</tspan>'
-        + tl.pulses("opacity", 0.55, [(6.6, 9.0, 1)]) + "</text>")
 
-    return _svg(W, H, p, "Decision-focused learning: one training step",
-                "Features pass through the prediction network to a prediction y-hat; the decision layer solves "
-                "a convex problem with y-hat as a parameter; once the true y is revealed the evaluation layer "
-                "corrects the decision and computes the loss, whose gradient flows back through both layers "
-                "to the network weights.", "".join(out))
+def _evaluation_cost(add, tl, p):
+    """Same region; with the true cost c, z* is still feasible. Loss = gap (along c) to the best corner."""
+    def m(x, y):
+        return 900 + 0.6 * (x - 590), 320 + 0.6 * (y - 330)
+
+    _axes(add, p, 900, 324, 1005, 170)
+    add(f'<polygon points="{_pts([m(*q) for q in REGION])}" fill="{p["region2"]}" stroke="{p["region2_stroke"]}" '
+        f'stroke-width="2" stroke-linejoin="round"/>')
+    zx, zy = m(745, 215)  # decision from the predicted cost
+    bx, by = m(590, 175)  # best corner under the true cost
+    cx, cy = -0.75, -0.66  # true improving direction -c
+    gap = (bx - zx) * cx + (by - zy) * cy
+    px, py = -cy, cx  # along a level line
+    add(f'<circle cx="{zx}" cy="{zy}" r="6" fill="{p["dec_stroke"]}" stroke="{p["bg"]}" stroke-width="1.5" opacity="0">'
+        + tl.anim("opacity", [(5.2, 0), (5.4, 1), (9.4, 1), (9.8, 0)]) + "</circle>")
+    reveal = [(5.1, 0), (5.5, 1), (9.4, 1), (9.8, 0)]
+    ox, oy = m(660, 262)
+    add(f'<g opacity="0">' + tl.anim("opacity", reveal)
+        + f'<line x1="{ox}" y1="{oy}" x2="{ox + 34 * cx:.1f}" y2="{oy + 34 * cy:.1f}" stroke="{p["region2_stroke"]}" '
+        f'stroke-width="2.5" marker-end="url(#arr-eval)"/>'
+        + _math(ox + 6, oy + 20, "−c", 15, p["region2_stroke"], anchor="start") + "</g>")
+    lines = "".join(f'<line x1="{x - 40 * px:.1f}" y1="{y - 40 * py:.1f}" x2="{x + 40 * px:.1f}" y2="{y + 40 * py:.1f}" '
+                    f'stroke="{p["region2_stroke"]}" stroke-width="1.3" stroke-dasharray="4 4"/>' for x, y in ((zx, zy), (bx, by)))
+    add(f'<g opacity="0">' + tl.anim("opacity", [(5.6, 0), (5.9, 1), (9.4, 1), (9.8, 0)]) + lines
+        + f'<circle cx="{bx}" cy="{by}" r="7" fill="none" stroke="{p["region2_stroke"]}" stroke-width="2"/></g>')
+    # The loss: a measurement line (with end ticks) from z* to the best level line, along c.
+    ex, ey = zx + gap * cx, zy + gap * cy
+    ticks = "".join(f'<line x1="{x - 6 * px:.1f}" y1="{y - 6 * py:.1f}" x2="{x + 6 * px:.1f}" y2="{y + 6 * py:.1f}"/>'
+                    for x, y in ((zx, zy), (ex, ey)))
+    add(f'<g stroke="{p["loss"]}" stroke-width="3" stroke-linecap="round" opacity="0">'
+        + tl.anim("opacity", [(5.9, 0), (6.2, 1), (9.4, 1), (9.8, 0)])
+        + f'<line x1="{zx}" y1="{zy}" x2="{ex:.1f}" y2="{ey:.1f}"/>{ticks}</g>')
+
 
 
 # ----------------------------------------------------------------------------- figure 2
@@ -331,15 +423,17 @@ def render_gif(svg_path: Path, gif_path: Path, period: float, fps: int = 10, wid
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--gif", action="store_true", help="also render docs/pipeline.gif")
+    ap.add_argument("--gif", action="store_true", help="also render docs/pipeline-cost.gif and docs/pipeline-rhs.gif")
     args = ap.parse_args()
     for theme, pal in PALETTES.items():
-        (HERE / f"pipeline-{theme}.svg").write_text(pipeline_svg(pal))
+        for kind in ("cost", "rhs"):
+            (HERE / f"pipeline-{kind}-{theme}.svg").write_text(pipeline_svg(pal, kind))
         (HERE / f"mse-vs-dfl-{theme}.svg").write_text(compare_svg(pal))
     print("wrote", ", ".join(sorted(p.name for p in HERE.glob("*.svg"))))
     if args.gif:
-        render_gif(HERE / "pipeline-light.svg", HERE / "pipeline.gif", period=10.0)
-        print("wrote pipeline.gif")
+        for kind in ("cost", "rhs"):
+            render_gif(HERE / f"pipeline-{kind}-light.svg", HERE / f"pipeline-{kind}.gif", period=10.0)
+        print("wrote pipeline-cost.gif, pipeline-rhs.gif")
 
 
 if __name__ == "__main__":

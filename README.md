@@ -4,20 +4,38 @@ Give it **data**, a **decision problem** and a **prediction model**. It trains t
 two ways, for prediction accuracy (MSE) and for decision quality (decision-focused
 learning, DFL), and compares the decisions each produces.
 
+One training step looks like this. The **prediction layer** turns features `x` into a
+prediction. The **decision layer** solves a convex problem with that prediction as a
+parameter. Once the true value is revealed, the **evaluation layer** scores the decision.
+The gradient of the loss then flows back through both layers to the network weights. What
+changes is *where* the prediction enters the problem:
+
+**Predicting a cost (objective).** The feasible region is fixed. The predicted cost `ĉ` sets
+the direction of improvement, and the optimum `z*` moves to another corner. With the true
+`c`, `z*` is still feasible; the loss is how far it falls short of the best corner under `c`.
+
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/pipeline-dark.svg">
-    <img src="docs/pipeline-light.svg" width="100%"
-         alt="One training step: features pass through the prediction layer to a prediction y-hat; the decision layer solves a convex problem with y-hat as a parameter; once the true y is revealed, the evaluation layer corrects the decision and computes the loss, and the gradient flows back through both layers to the network weights.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pipeline-cost-dark.svg">
+    <img src="docs/pipeline-cost-light.svg" width="100%"
+         alt="Predicting a cost: features pass through the prediction layer to a predicted cost c-hat; in the decision layer the feasible region stays fixed while the cost direction turns and the optimum moves to another corner; once the true cost c is revealed, the evaluation layer measures the gap between the decision and the best corner under c, and the gradient flows back to the network weights.">
   </picture>
 </p>
 
-One training step. The **prediction layer** turns features `x` into a prediction `ŷ`. The
-**decision layer** solves a convex problem with `ŷ` as a parameter, here moving a
-constraint and with it the optimum `z*`. Once the true `y` is revealed, the **evaluation
-layer** scores the decision, correcting it first if it is no longer feasible (recourse).
-The gradient of the loss then flows back through both optimization layers to the network
-weights.
+**Predicting a right-hand side (constraint).** The predicted `b̂` moves a constraint, so the
+feasible region and the optimum `z*` move. With the true `b`, `z*` can be infeasible; the
+evaluation layer corrects it (recourse) and the loss includes the cost of that correction.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pipeline-rhs-dark.svg">
+    <img src="docs/pipeline-rhs-light.svg" width="100%"
+         alt="Predicting a right-hand side: features pass through the prediction layer to a predicted right-hand side b-hat, which moves a constraint in the decision layer so the feasible region and the optimum move; once the true b is revealed, the decision is infeasible and the evaluation layer corrects it before computing the loss, and the gradient flows back to the network weights.">
+  </picture>
+</p>
+
+**MSE vs DFL.** MSE training scores the prediction itself, so its gradient never passes
+through the decision layer. DFL scores the decision.
 
 <p align="center">
   <picture>
@@ -234,6 +252,6 @@ dfl/
   simulators.py, models.py, losses.py, train.py, evaluate.py, experiment.py, __main__.py
 configs/      one YAML per example
 examples/     fair_allocation.py (custom problem), make_example_csv.py, data/demand.csv
-docs/         README figures; regenerate with python docs/make_figures.py [--gif]
+docs/         README figures (cost and RHS training steps, MSE vs DFL); python docs/make_figures.py [--gif]
 tests/
 ```
