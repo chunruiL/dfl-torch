@@ -252,6 +252,6 @@ dfl/
   simulators.py, models.py, losses.py, train.py, evaluate.py, experiment.py, __main__.py
 configs/      one YAML per example
 examples/     fair_allocation.py (custom problem), make_example_csv.py, data/demand.csv
-docs/         README figures (cost and RHS training steps, MSE vs DFL); python docs/make_figures.py [--gif]
+docs/         README figures (cost and RHS training steps, MSE vs DFL)
 tests/
 ```
